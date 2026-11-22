@@ -41,6 +41,9 @@ class DDSControllerTester(Elaboratable):
         self._reset = Method(i=[('id', 4)])
         self._get_two_bytes = Method(i=[('id', 4), ('addr', 7)])
         self._get_four_bytes = Method(i=[('id', 4), ('addr', 7)])
+        # Same as the DDS writes from the DMA instructions
+        self._write1 = Method(i=[('id', 4), ('addr', 6), ('data', 16), ('fud', 1)])
+        self._write2 = Method(i=[('id', 4), ('addr', 6), ('data', 32), ('fud', 1)])
 
         self.set_freq = _TestbenchIO(AdapterTrans.create(self._set_freq))
         self.set_amp_phase = _TestbenchIO(AdapterTrans.create(self._set_amp_phase))
@@ -50,6 +53,8 @@ class DDSControllerTester(Elaboratable):
         self.reset = _TestbenchIO(AdapterTrans.create(self._reset))
         self.get_two_bytes = _TestbenchIO(AdapterTrans.create(self._get_two_bytes))
         self.get_four_bytes = _TestbenchIO(AdapterTrans.create(self._get_four_bytes))
+        self.write1 = _TestbenchIO(AdapterTrans.create(self._write1))
+        self.write2 = _TestbenchIO(AdapterTrans.create(self._write2))
 
         self.read_dds_cache = _TestbenchIO(AdapterTrans.create(self.controller.read_dds_cache))
 
@@ -69,6 +74,8 @@ class DDSControllerTester(Elaboratable):
         m.submodules.reset = self.reset
         m.submodules.get_two_bytes = self.get_two_bytes
         m.submodules.get_four_bytes = self.get_four_bytes
+        m.submodules.write1 = self.write1
+        m.submodules.write2 = self.write2
 
         m.submodules.read_dds_cache = self.read_dds_cache
 
@@ -101,6 +108,15 @@ class DDSControllerTester(Elaboratable):
         @def_method(m, self._get_four_bytes)
         def _(id, addr):
             self.controller.set(m, dds_req.get_four_bytes(m, id=id, addr=addr))
+
+        @def_method(m, self._write1)
+        def _(id, addr, data, fud):
+            self.controller.set(m, dds_req.write1(m, id=id, addr1=addr, data1=data, fud=fud))
+
+        @def_method(m, self._write2)
+        def _(id, addr, data, fud):
+            self.controller.set(m, dds_req.write2(m, id=id, addr1=addr, data1=data[:16],
+                                                  addr2=addr | 1, data2=data[16:], fud=fud))
 
         return m
 
@@ -257,6 +273,79 @@ class TestDDS(TestCaseWithSimulator):
 
         with self.run_simulation(circ) as sim:
             sim.add_testbench(f)
+
+    @pytest.mark.parametrize("adsu,wrlow,adhd,fuddl,fudhd",
+                             [(0, 0, 0, 0, 0), (7, 7, 7, 7, 7), (0, 0, 0, 0, 2),
+                              (0, 0, 0, 2, 0), (0, 0, 2, 0, 0), (0, 2, 0, 0, 0),
+                              (2, 0, 0, 0, 0), (1, 3, 2, 5, 4)])
+    def test_back_to_back(self, adsu, wrlow, adhd, fuddl, fudhd):
+        # Writes (as issued by the DMA instructions) started right when
+        # the previous write finishes, i.e. after the time reported
+        # by `get_dds_inst_timing` of the molecube2 server.
+        # Each write must be done in full without any idle cycle in between,
+        # and the FUD of a write must not affect the next one.
+        circ = DDSControllerTester()
+
+        a_adsu = adsu + 1
+        a_wrlow = wrlow + 1
+        a_adhd = adhd + 1
+        a_fuddl = fuddl + 1
+        a_fudhd = fudhd + 1
+        def write_time(is32, fud):
+            first = a_adsu + a_wrlow + (a_fuddl + a_fudhd if fud else a_adhd)
+            if not is32:
+                return first
+            return a_adsu + a_wrlow + a_adhd + first
+
+        writes = []
+        for _ in range(200):
+            is32 = random.random() < 0.5
+            id = random.randint(0, 10)
+            # Register index (byte address / 2)
+            addr = random.randrange(0, 0x40, 2) if is32 else random.randrange(0, 0x40)
+            data = random.randint(0, 0xffff_ffff if is32 else 0xffff)
+            writes.append((is32, id, addr, data, random.random() < 0.5))
+        start = 5
+
+        async def issue(sim):
+            await sim.tick().repeat(start)
+            for is32, id, addr, data, fud in writes:
+                # Called in the cycle the previous write finishes.
+                await (circ.write2 if is32 else circ.write1).call(sim, id=id, addr=addr,
+                                                                 data=data, fud=fud)
+                await sim.tick().repeat(write_time(is32, fud) - 1)
+
+        async def check(sim):
+            sim.set(circ.csr.dds_write_adsu, adsu)
+            sim.set(circ.csr.dds_write_wrlow, wrlow)
+            sim.set(circ.csr.dds_write_adhd, adhd)
+            sim.set(circ.csr.dds_write_fuddl, fuddl)
+            sim.set(circ.csr.dds_write_fudhd, fudhd)
+            # Right after the first write is issued.
+            await sim.tick().repeat(start + 1)
+            targets = set()
+            for is32, id, addr, data, fud in writes:
+                if is32:
+                    circ.set_cache(id, addr, data & 0xffff)
+                    circ.set_cache(id, addr | 1, data >> 16)
+                    targets.add((id, addr))
+                    targets.add((id, addr | 1))
+                    await DDSChecker.set2(sim, circ.csr, circ.port, id=id,
+                                          addr1=(addr << 1) | 1, data1=data & 0xffff,
+                                          addr2=(addr << 1) | 3, data2=data >> 16,
+                                          fud=fud, ctrl=circ.controller)
+                else:
+                    circ.set_cache(id, addr, data)
+                    targets.add((id, addr))
+                    await DDSChecker.set1(sim, circ.csr, circ.port, id=id,
+                                          addr1=(addr << 1) | 1, data1=data,
+                                          fud=fud, ctrl=circ.controller)
+            await DDSChecker.idle(sim, circ.port, ctrl=circ.controller)
+            await circ.check_cache(sim, sorted(targets))
+
+        with self.run_simulation(circ) as sim:
+            sim.add_testbench(issue)
+            sim.add_testbench(check)
 
     @pytest.mark.parametrize("rshd", [0, 31])
     def test_reset(self, rshd):
