@@ -84,6 +84,23 @@ def get_clockout_ports(plat, pin):
         [Resource("CLOCK_OUT", 0, clkout, Attrs(IOSTANDARD="LVCMOS33", DRIVE="4"))])
     return plat.request("CLOCK_OUT", 0, dir="-")
 
+def get_extclk_ports(plat, p, n):
+    if n == '':
+        pins = Pins(p, dir="i")
+        attrs = Attrs(IOSTANDARD="LVCMOS33", PULLTYPE="PULLDOWN")
+    else:
+        # No DIFF_TERM: it needs a 2.5V bank.
+        pins = DiffPairs(p, n, dir="i")
+        attrs = Attrs(IOSTANDARD="LVDS_25")
+    plat.add_resources([Resource("EXTCLK", 0, pins, attrs)])
+    return plat.request("EXTCLK", 0, dir="-")
+
+def get_extclk_led_port(plat, pin):
+    plat.add_resources(
+        [Resource("EXTCLK_LED", 0, Pins(pin, dir="o"),
+                  Attrs(IOSTANDARD="LVCMOS33", DRIVE="4"))])
+    return plat.request("EXTCLK_LED", 0, dir="-")
+
 def get_spi(plat, *, miso, mosi, sclk, cs):
     if miso == '' and mosi == '' and sclk == '' and cs == '':
         return

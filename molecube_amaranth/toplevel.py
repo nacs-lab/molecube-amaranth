@@ -8,6 +8,7 @@ from .controllers import IOController
 from .csr import Registers
 from .dma import DMAController
 from .dma_inst import DMAInstParser, DMAInstRunner
+from .extclock import ExtClock
 from .fifo import Fifos
 from .inst_runner import InstRunner, InstDispatcher, InstConsumer
 from .interface import ControlInterface
@@ -27,16 +28,28 @@ class TopLevel(Elaboratable):
         # Clock
         m.domains += ClockDomain('sync')
         clk = ps.get_clock_signal(0, self.config.CLOCK_HZ)
+        reset = ps.get_reset_signal(0)
+        if self.config.EXTCLK_P != '':
+            m.submodules.extclk = extclk = ExtClock(self.config, fclk=ps.FCLKCLK[0],
+                                                    mon_clk=clk, reset=reset)
+            clk = extclk.fabric_clk
+        else:
+            extclk = None
         m.d.comb += ClockSignal().eq(clk)
         m.d.comb += ps.MAXIGP0ACLK.eq(clk)
         m.d.comb += ps.SAXIHP0ACLK.eq(clk)
 
         # Reset
-        reset = ps.get_reset_signal(0)
         reset_sync = ResetSynchronizer(reset, domain="sync")
         m.submodules.reset_sync = reset_sync
 
         m.submodules.regs = regs = Registers(self.config)
+        if extclk is not None:
+            m.d.comb += [extclk.idle.eq(regs.timing_status1.pulses_finished &
+                                        ~regs.dma_status.running),
+                         extclk.ctrl.eq(regs.clock_ctrl),
+                         regs.clock_status.eq(extclk.status),
+                         regs.clock_readout.eq(extclk.readout)]
         m.submodules.fifos = fifos = Fifos(32)
 
         m.submodules.pulseio = pulseio = PulseIO.from_config(plat, self.config)

@@ -100,6 +100,13 @@ class Registers(Elaboratable):
         # by the last request (see `DMAInstParser.set_dds_mask`)
         self.dds_mask = Signal(2, reset_less=True)
 
+        self.has_extclk = config.EXTCLK_P != ''
+        if self.has_extclk:
+            # force internal, clear, kill
+            self.clock_ctrl = Signal(3)
+            self.clock_status = Signal(self.REG_WIDTH, reset_less=True)
+            self.clock_readout = Signal(self.REG_WIDTH, reset_less=True)
+
         # Semistatic
         self.dma_ttl_mask.attrs["molecube.vivado.false_path_from"] = "TRUE"
         self.dma_ttl_mask.attrs["molecube.vivado.false_path_to"] = "TRUE"

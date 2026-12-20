@@ -1,6 +1,7 @@
 #
 
 from .toplevel import TopLevel
+from .extclock import EXTCLK_NAME, MUX_ATTR
 
 from amaranth_zynq.platform import ZC702Platform
 
@@ -25,11 +26,35 @@ class BuildPlatform(ZC702Platform):
 
 # Fraction of the period, same as what the Vivado PS7 IP declares for FCLK.
 PS_CLOCK_JITTER = 0.03
+EXTCLK_JITTER_NS = 0.05
 
 def clock_constraints(config):
     period_ns = 1e9 / config.CLOCK_HZ
     cons = [f"set_input_jitter [get_clocks pl_clk0_unbuf] {PS_CLOCK_JITTER * period_ns:.3f}"]
+    if config.EXTCLK_P != '':
+        cons.append(f"set_input_jitter [get_clocks {EXTCLK_NAME}] {EXTCLK_JITTER_NS:.3f}")
     return "\n".join(cons)
+
+def extclk_script(config):
+    if config.EXTCLK_P == '':
+        return ""
+    # Only the two clocks behind the mux exclude each other.
+    return f"""
+set extclk_mux [get_cells -hier -filter {{{MUX_ATTR} == "TRUE"}}]
+if {{[llength $extclk_mux] != 1}} {{
+    error "Expected one external clock mux, found [llength $extclk_mux]"
+}}
+create_generated_clock -name fabric_int -divide_by 1 -add \\
+    -source [get_pins -of $extclk_mux -filter {{REF_PIN_NAME == I0}}] \\
+    -master_clock [get_clocks pl_clk0_unbuf] \\
+    [get_pins -of $extclk_mux -filter {{REF_PIN_NAME == O}}]
+create_generated_clock -name fabric_ext -divide_by 1 -add \\
+    -source [get_pins -of $extclk_mux -filter {{REF_PIN_NAME == I1}}] \\
+    -master_clock [get_clocks {EXTCLK_NAME}] \\
+    [get_pins -of $extclk_mux -filter {{REF_PIN_NAME == O}}]
+set_clock_groups -physically_exclusive \\
+    -group [get_clocks fabric_int] -group [get_clocks fabric_ext]
+"""
 
 def build_zc702(config, do_build=True, build_dir="build"):
     top = TopLevel(config)
@@ -47,7 +72,7 @@ foreach cell [get_cells -quiet -hier -filter {molecube.vivado.false_path_to == "
     puts "Set false path to $cell"
     set_false_path -to $cell
 }
-""",
+""" + extclk_script(config),
                       # Supposed to be more useful to do optimization
                       # before routing after placing
                       script_after_place="""

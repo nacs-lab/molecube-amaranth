@@ -145,8 +145,15 @@ class ControlInterface(Elaboratable):
 
         csr = self.csr_regs
 
-        for reg_name in ['ttl_hi_mask', 'ttl_lo_mask', 'dma_ttl_mask', 'timing_ctrl',
-                         'dds_timing1', 'dds_timing2', 'loopback', 'dma_ctrl']:
+        wr_reg_names = ['ttl_hi_mask', 'ttl_lo_mask', 'dma_ttl_mask', 'timing_ctrl',
+                        'dds_timing1', 'dds_timing2', 'loopback', 'dma_ctrl']
+        rd_reg_names = ['ttl_out', 'ttl_in', 'timing_status', 'clockout_div',
+                        'dds0_reg', 'dds1_reg', 'dma_status', 'dds_mask']
+        if csr.has_extclk:
+            wr_reg_names.append('clock_ctrl')
+            rd_reg_names += ['clock_status', 'clock_readout']
+
+        for reg_name in wr_reg_names:
             if reg_name == 'dds_timing1' or reg_name == 'dds_timing2':
                 # Let the property getter return different padding registers for read/write
                 rd_real_reg = getattr(csr, reg_name)
@@ -166,8 +173,7 @@ class ControlInterface(Elaboratable):
             setattr(wr_shadow, reg_name, wr_reg)
             setattr(rd_shadow, reg_name, rd_reg)
 
-        for reg_name in ['ttl_out', 'ttl_in', 'timing_status', 'clockout_div',
-                         'dds0_reg', 'dds1_reg', 'dma_status', 'dds_mask']:
+        for reg_name in rd_reg_names:
             real_reg = Signal.cast(getattr(csr, reg_name))
             if reg_name in ('ttl_out', 'ttl_in', 'clockout_div', 'dds0_reg', 'dds1_reg',
                             'dds_mask'):
@@ -244,6 +250,9 @@ class ControlInterface(Elaboratable):
                 with m.Case(0x05):
                     self.ioctrl.clockout.set(m, Cat(~C(0, self.ioctrl.clock_shift),
                                                     data[:8]))
+                if csr.has_extclk:
+                    with m.Case(0x08):
+                        m.d.sync += wr_shadow.clock_ctrl.eq(data)
 
                 with m.Case(0x10):
                     m.d.sync += wr_ttl_hi(1).eq(data)
@@ -375,6 +384,10 @@ class ControlInterface(Elaboratable):
         read_states.add_leaf(0x05, rd_shadow.clockout_div)
         read_states.add_leaf(0x06, MAJOR_VERSION)
         read_states.add_leaf(0x07, MINOR_VERSION)
+        if csr.has_extclk:
+            read_states.add_leaf(0x08, rd_shadow.clock_status)
+            read_states.add_leaf(0x09, rd_shadow.clock_readout)
+            read_states.add_leaf(0x0a, rd_shadow.clock_ctrl)
         read_states.add_leaf(0x10, rd_ttl_hi(1))
         read_states.add_leaf(0x11, rd_ttl_lo(1))
         read_states.add_leaf(0x12, rd_ttl_hi(2))

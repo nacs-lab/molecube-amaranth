@@ -7,7 +7,7 @@ from . import io
 # Change this version when making backward incompatible changes.
 MAJOR_VERSION = 5
 # Change this version when adding new features
-MINOR_VERSION = 5
+MINOR_VERSION = 6
 
 @dataclass(kw_only=True)
 class Config:
@@ -22,6 +22,19 @@ class Config:
 
     CLOCK_HZ: float = 200e6
     CLOCK_SHIFT: int = 1
+
+    # External clock at CLOCK_HZ.  Disabled if EXTCLK_P is empty,
+    # single-ended if EXTCLK_N is empty.
+    EXTCLK_P: str = ''
+    EXTCLK_N: str = ''
+    EXTCLK_LED: str = ''
+    # Accept 2**WINDOW_BITS +- TOLERANCE cycles per 2**WINDOW_BITS PS clock cycles.
+    EXTCLK_WINDOW_BITS: int = 14
+    EXTCLK_TOLERANCE: int = 8
+    # Good windows in a row needed before switching over
+    EXTCLK_QUALIFY_WINDOWS: int = 1 << 14
+    # Test only: 'low' or 'high' adds a switch that stops the external clock.
+    EXTCLK_KILL: str = ''
 
     # These numbers are in unit of half cycle, i.e. nominally 5ns
     DDS_WRITE_ADSU_2: int = 8 # Address/Data SetUp cycles
