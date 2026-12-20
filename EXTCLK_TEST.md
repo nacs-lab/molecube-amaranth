@@ -77,8 +77,8 @@ LED DS19: on while on the external clock, blinks after a fall back.
 
 ## 4. Tests
 
-Copy `scripts/extclk_test.py` to the board and run as root. It maps the
-registers through `/dev/mem`. `--simulate` runs it against a software model.
+Copy `scripts/extclk_test.py` to the board and run it as a normal user. It maps
+the registers through `/dev/knacs`. `--simulate` runs it against a software model.
 
 | Command | Server | Pass |
 |---|---|---|

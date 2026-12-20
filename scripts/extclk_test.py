@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 
-# Bench test for the external clock input.  Run on the board as root.
+# Bench test for the external clock input.  Run on the board; it maps the
+# registers through /dev/knacs.
 
 import argparse
+import ctypes
 import mmap
 import os
-import struct
 import sys
 import time
-
-BASE_ADDR = 0x73000000
 
 REG_TIMING = 2
 REG_TIMING_CTRL = 3
@@ -30,14 +29,18 @@ READOUT_CYCLES = 1 << 24
 
 class Board:
     def __init__(self):
-        self.fd = os.open('/dev/mem', os.O_RDWR | os.O_SYNC)
-        self.mem = mmap.mmap(self.fd, 4096, offset=BASE_ADDR)
+        # Offset 0 of the knacs device maps the pulse controller registers.
+        self.fd = os.open('/dev/knacs', os.O_RDWR | os.O_SYNC)
+        self.mem = mmap.mmap(self.fd, 32 * 4, offset=0)
+        # Must be single 32-bit accesses: struct with '<' packs byte by byte,
+        # which the FIFO register takes as four separate writes.
+        self.regs = (ctypes.c_uint32 * 32).from_buffer(self.mem)
 
     def read(self, reg):
-        return struct.unpack_from('<I', self.mem, reg * 4)[0]
+        return self.regs[reg]
 
     def write(self, reg, val):
-        struct.pack_into('<I', self.mem, reg * 4, val & 0xffffffff)
+        self.regs[reg] = val & 0xffffffff
 
 class FakeBoard:
     # Just enough behaviour to exercise this script without hardware.
