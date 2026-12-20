@@ -13,7 +13,9 @@ from amaranth.lib.cdc import FFSynchronizer, ResetSynchronizer
 from .io import get_extclk_ports, get_extclk_led_port
 
 EXTCLK_NAME = "extclk_in"
+# Marks the clock buffers whose control inputs are asynchronous.
 MUX_ATTR = "molecube.extclk.mux"
+GATE_ATTR = "molecube.extclk.gate"
 
 
 class ExtClockMonitor(Elaboratable):
@@ -90,26 +92,23 @@ class ExtClockMonitor(Elaboratable):
 
         # Running sum of delta - 1 within the window.
         err = Signal(signed(self.window_bits + cb + 2))
-        err_next = Signal.like(err)
-        m.d.comb += err_next.eq(err + delta - 1)
-        bad_now = Signal()
-        m.d.comb += bad_now.eq((err_next > self.tolerance) |
-                               (err_next < -self.tolerance))
+        bad = Signal()
+        m.d.mon += bad.eq((err > self.tolerance) | (err < -self.tolerance))
         win_bad = Signal(init=1)
         win_good = Signal()
-        m.d.comb += win_good.eq(win_end & ~win_bad & ~bad_now)
+        m.d.comb += win_good.eq(win_end & ~win_bad & ~bad)
         with m.If(win_end):
             m.d.mon += [err.eq(0),
                         win_bad.eq(0),
                         self.freq_ok.eq(win_good)]
         with m.Else():
-            m.d.mon += [err.eq(err_next),
-                        win_bad.eq(win_bad | bad_now)]
-            with m.If(bad_now):
+            m.d.mon += [err.eq(err + delta - 1),
+                        win_bad.eq(win_bad | bad)]
+            with m.If(bad):
                 m.d.mon += self.freq_ok.eq(0)
 
         fail = Signal()
-        m.d.comb += fail.eq(bad_now | stopped)
+        m.d.comb += fail.eq(bad | stopped)
 
         good = Signal(range(self.qualify_windows + 1))
         qualified = Signal()
@@ -292,7 +291,8 @@ class ExtClock(Elaboratable):
                 p_IS_S0_INVERTED=C(1, 1),
                 i_I0=ext_in, i_S0=kill, i_CE0=C(1, 1), i_IGNORE0=C(0, 1),
                 i_I1=C(0, 1), i_S1=C(0, 1), i_CE1=C(0, 1), i_IGNORE1=C(0, 1),
-                o_O=ext_clk)
+                o_O=ext_clk,
+                **{"a_" + GATE_ATTR: "TRUE"})
 
         # An input is only switched in or out while it is low.
         # IGNORE1 drops that rule for the external clock once it has stopped.

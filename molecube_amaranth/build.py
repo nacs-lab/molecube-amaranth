@@ -1,7 +1,7 @@
 #
 
 from .toplevel import TopLevel
-from .extclock import EXTCLK_NAME, MUX_ATTR
+from .extclock import EXTCLK_NAME, MUX_ATTR, GATE_ATTR
 
 from amaranth_zynq.platform import ZC702Platform
 
@@ -44,9 +44,8 @@ set extclk_mux [get_cells -hier -filter {{{MUX_ATTR} == "TRUE"}}]
 if {{[llength $extclk_mux] != 1}} {{
     error "Expected one external clock mux, found [llength $extclk_mux]"
 }}
-create_generated_clock -name fabric_int -divide_by 1 -add \\
+create_generated_clock -name fabric_int -divide_by 1 \\
     -source [get_pins -of $extclk_mux -filter {{REF_PIN_NAME == I0}}] \\
-    -master_clock [get_clocks pl_clk0_unbuf] \\
     [get_pins -of $extclk_mux -filter {{REF_PIN_NAME == O}}]
 create_generated_clock -name fabric_ext -divide_by 1 -add \\
     -source [get_pins -of $extclk_mux -filter {{REF_PIN_NAME == I1}}] \\
@@ -54,6 +53,9 @@ create_generated_clock -name fabric_ext -divide_by 1 -add \\
     [get_pins -of $extclk_mux -filter {{REF_PIN_NAME == O}}]
 set_clock_groups -physically_exclusive \\
     -group [get_clocks fabric_int] -group [get_clocks fabric_ext]
+# The S and IGNORE inputs have no setup or hold requirement.
+set extclk_bufs [get_cells -hier -filter {{{MUX_ATTR} == "TRUE" || {GATE_ATTR} == "TRUE"}}]
+set_false_path -to [get_pins -of $extclk_bufs -filter {{REF_PIN_NAME == S0 || REF_PIN_NAME == S1 || REF_PIN_NAME == IGNORE1}}]
 """
 
 def build_zc702(config, do_build=True, build_dir="build"):
