@@ -23,12 +23,21 @@ class BuildPlatform(ZC702Platform):
         fixup_vivado_transparent_memories(design)
         return super().toolchain_prepare(design, *args, **kws)
 
+# Fraction of the period, same as what the Vivado PS7 IP declares for FCLK.
+PS_CLOCK_JITTER = 0.03
+
+def clock_constraints(config):
+    period_ns = 1e9 / config.CLOCK_HZ
+    cons = [f"set_input_jitter [get_clocks pl_clk0_unbuf] {PS_CLOCK_JITTER * period_ns:.3f}"]
+    return "\n".join(cons)
+
 def build_zc702(config, do_build=True, build_dir="build"):
     top = TopLevel(config)
     core = TransactronContextElaboratable(top)
     plat = BuildPlatform()
     plan = plat.build(core, do_build=do_build, build_dir=build_dir,
                       synth_design_opts="-directive PerformanceOptimized",
+                      add_constraints=clock_constraints(config),
                       script_after_synth="""
 foreach cell [get_cells -quiet -hier -filter {molecube.vivado.false_path_from == "TRUE"}] {
     puts "Set false path from $cell"
